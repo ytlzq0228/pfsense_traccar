@@ -9,7 +9,9 @@
         'RTK FLOAT disabled':'已配置为只采用 FIX', 'RTK input disconnected':'RTK 输入未就绪',
         'RTK solution or rover observations stale':'解算或本机观测已过期', 'RTK corrections stale':'差分已过期',
         'too few RTK satellites':'解算卫星不足', 'RTK uncertainty too large':'解算标准差超出门槛',
-        'RTK ambiguity ratio below 3':'FIX 模糊度比值不足', 'RTK/GGA epochs do not match':'RTK 与 GGA 历元不匹配'
+        'RTK ambiguity ratio below 3':'FIX 模糊度比值不足', 'RTK/GGA epochs do not match':'RTK 与 GGA 历元不匹配',
+        'RTK/GGA position disagreement':'RTK 与接收机位置偏差超限，已回退 GGA',
+        'RTK requires valid GGA cross-check':'缺少有效接收机定位，无法核验 RTK'
     };
     function model(s, available) {
         s=s||{};

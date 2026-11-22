@@ -50,6 +50,34 @@ class PayloadStatusTests(unittest.TestCase):
         self.assertEqual(p['status'],'FLOAT');self.assertEqual(p['fixQuality'],5)
         self.assertEqual(p['rtkQuality'],2);self.assertEqual(p['rtkRatio'],1.2)
 
+    def test_disagreement_records_both_positions_with_original_epochs(self):
+        r = {**self.state, 'solution':{**self.solution, 'lat':40.0017}}
+        p = self.payload(r)
+        self.assertEqual(p['status'], 'GGA')
+        self.assertEqual(p['rtkState'], 'fix')
+        self.assertEqual(p['rtkFallbackReason'], 'RTK/GGA position disagreement')
+        self.assertEqual(p['lat'], p['ggaLat'])
+        self.assertEqual(p['ggaLat'], 40.)
+        self.assertEqual(p['rtkLat'], 40.0017)
+        self.assertEqual(p['ggaTimestamp'], p['rtkTimestamp'])
+        self.assertGreater(p['rtkGgaDistance'], 180)
+        self.assertEqual(p['rtkGgaLimit'], 30.)
+        self.assertNotIn('accuracy', p)
+
+    def test_no_coordinate_diagnostics_in_no_fix_telemetry(self):
+        p = make_payload(None, self.config, False,
+                         diagnostics=dict(rtk=self.state, gga=self.gga))
+        for key in ('lat', 'lon', 'ggaLat', 'ggaLon', 'rtkLat', 'rtkLon',
+                    'rtkGgaDistance', 'rtkGgaLimit', 'ggaTimestamp'):
+            self.assertNotIn(key, p)
+
+    def test_diagnostics_use_configured_distance_and_travel_allowance(self):
+        self.config['rtk_max_gga_distance'] = 12.5
+        self.gga['fix']['speed'] = 36/1.852
+        r = {**self.state, 'solution':{**self.solution, 'epoch':self.solution['epoch']-1}}
+        p = self.payload(r)
+        self.assertAlmostEqual(p['rtkGgaLimit'], 22.5)
+
     def test_gga_fallback_keeps_solver_diagnostics_without_false_accuracy(self):
         r={**self.state,'solution':{**self.solution,'sigma_horizontal':8.0}}
         p=self.payload(r)
@@ -79,6 +107,9 @@ class PayloadStatusTests(unittest.TestCase):
             try:
                 old=q.next(100)[1]['payload']
                 self.assertEqual(old['status'],'FIX');self.assertEqual(old['rtkRatio'],5.5)
+                self.assertEqual(old['ggaLat'], 40.)
+                self.assertEqual(old['rtkLat'], 40.00001)
+                self.assertEqual(old['rtkGgaDistance'], p['rtkGgaDistance'])
             finally:q.close()
 
     def test_post_serializes_boolean_numeric_and_status_attributes(self):

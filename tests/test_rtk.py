@@ -7,7 +7,7 @@ from unittest.mock import patch
 from pftracker.config import DEFAULTS,validate
 from pftracker.rtcm import MixedStream,crc24q,sentence
 from pftracker.ntrip import Chunked,response,Ntrip
-from pftracker.rtk import parse_solution,select_position,position_gga,RTK
+from pftracker.rtk import parse_solution,select_position,position_gga,position_consistency,RTK
 from pftracker.nmea import NMEA,Sampler,coordinate,tod
 
 
@@ -159,6 +159,7 @@ class NtripRtkTests(unittest.TestCase):
                  ('solution', {**self.sol, 'sat':3}),
                  ('solution', {**self.sol, 'sigma_horizontal':30}),
                  ('solution', {**self.sol, 'sigma_up':30}),
+                 ('solution', {**self.sol, 'lat':40.0017, 'ratio':18.4}),
                  ('solution', {**self.sol, 'age':30}),
                  ('solution', {**self.sol, 'epoch':self.sol['epoch']-2})]
         expected = sentence(self.raw.decode()[1:].split('*')[0].replace('GNGGA', 'GPGGA'))
@@ -182,6 +183,14 @@ class NtripRtkTests(unittest.TestCase):
         self.assertEqual(self.fields()[6], '1')
         self.clock.return_value = 106
         self.assertIsNone(self.rtk.ntrip.get_gga())
+
+    def test_configured_distance_controls_ntrip_and_position_together(self):
+        self.rtk.solution = {**self.sol, 'lat':40.0003, 'lon':116.}
+        for limit, accepted in ((30, False), (40.5, True)):
+            with self.subTest(limit=limit):
+                self.rtk.c['rtk_max_gga_distance'] = limit
+                self.assertEqual(self.rtk.select(self.gps)['rtk_used'], accepted)
+                self.assertEqual(self.fields()[6], '4' if accepted else '1')
 
     def test_missing_geoid_does_not_report_ellipsoid_as_altitude(self):
         gps = {**self.gps, 'fix':{**self.gps['fix'], 'geoid_separation':None}}
@@ -287,6 +296,54 @@ class FallbackTests(unittest.TestCase):
         gga={**self.gga,'valid':False,'reason':'no fix'}
         out=select_position(gga,None,None,None,None,DEFAULTS)
         self.assertFalse(out['valid'])
+
+    def test_false_fix_and_float_rejected_despite_small_sigma_and_high_ratio(self):
+        # Road-test failure: roughly 190 m offset with sub-metre reported sigma.
+        for status in (1, 2):
+            with self.subTest(status=status):
+                out = self.choose(sol={**self.sol, 'lat':40.0017, 'status':status,
+                                       'sigma_horizontal':.21, 'ratio':18.4})
+                self.assertFalse(out['rtk_used'])
+                self.assertEqual(out['fix'], self.gga['fix'])
+                self.assertEqual(out['fallback_reason'], 'RTK/GGA position disagreement')
+
+    def test_epoch_travel_allowance_uses_knots_without_moving_coordinates(self):
+        self.gga['fix']['speed'] = 120/1.852
+        sol = {**self.sol, 'lat':40.00045, 'lon':116., 'epoch':self.sol['epoch']-1}
+        out = self.choose(sol=sol)
+        self.assertTrue(out['rtk_used'])
+        self.assertEqual(out['fix']['lat'], sol['lat'])
+        self.assertEqual(out['fix']['epoch'], sol['epoch'])
+        # Speed grants no allowance at the same epoch, nor for a larger jump.
+        self.assertFalse(self.choose(sol={**sol, 'epoch':self.sol['epoch']})['rtk_used'])
+        self.assertFalse(self.choose(sol={**sol, 'lat':40.0008})['rtk_used'])
+        self.gga['fix']['speed'] = None
+        self.assertFalse(self.choose(sol=sol)['rtk_used'])
+
+    def test_distance_configuration_upgrade_and_validation(self):
+        self.assertEqual(validate({})['rtk_max_gga_distance'], 30)
+        for limit in (1, 20.5, 200):
+            self.assertEqual(validate({'rtk_max_gga_distance':limit})['rtk_max_gga_distance'], limit)
+        for limit in (0, -1, 200.1, float('nan'), float('inf'), True, '30'):
+            with self.subTest(limit=limit), self.assertRaisesRegex(ValueError, 'rtk_max_gga_distance'):
+                validate({'rtk_max_gga_distance':limit})
+
+    def test_cross_check_cannot_be_bypassed_by_invalid_gga(self):
+        for raw in (None, self.gga['fix']):
+            out = select_position({**self.gga, 'valid':False, 'fix':raw},
+                                  self.sol, .1, .1, .1, DEFAULTS)
+            self.assertFalse(out['valid'])
+            self.assertFalse(out['rtk_used'])
+            self.assertEqual(out['fallback_reason'], 'RTK requires valid GGA cross-check')
+
+    def test_spatial_check_across_dateline_and_bad_diagnostic_values(self):
+        self.gga['fix'].update(lat=0., lon=179.99995)
+        sol = {**self.sol, 'lat':0., 'lon':-179.99995}
+        check = position_consistency(self.gga, sol)
+        self.assertAlmostEqual(check['distance'], 11.1195, places=3)
+        self.assertTrue(self.choose(sol=sol)['rtk_used'])
+        self.assertIsNone(position_consistency(self.gga, {**sol, 'lat':float('nan')}))
+        self.assertIsNone(position_consistency(self.gga, {**sol, 'epoch':sol['epoch']-2}))
 
     def test_solution_parse_and_config_validation(self):
         line='2026/11/18 10:00:00.000,40,116,44,1,10,.02,.03,.04,0,0,0,.5,5'

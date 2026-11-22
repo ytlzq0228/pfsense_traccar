@@ -103,6 +103,7 @@ if ($tab !== 'status') {
             if ($type === 'checkbox') { $field = new Form_Checkbox($key,$label,$help,!empty($settings[$key])); }
             elseif ($type === 'select') { $field = new Form_Select($key,$label,$settings[$key],$spec[3]); $field->setHelp($help); }
             else { $field = new Form_Input($key,$label,$type,$type === 'password' ? '' : $settings[$key]); $field->setHelp($help); if ($type==='number') { $field->setAttribute('step','any'); } }
+            if ($key === 'rtk_max_gga_distance') { $field->setAttribute('min','1'); $field->setAttribute('max','200'); }
             $section->addInput($field);
             if ($tab === 'aprs' && $key === 'aprs_symbol') {
                 $section->addInput(new Form_StaticText('选择图标', file_get_contents('/usr/local/www/traccar-symbols/picker.html')));
@@ -203,7 +204,7 @@ if ($tab !== 'status') {
 <p>Traccar 收到 HTTP 成功响应后删除缓存；APRS 在认证连接上完成 TCP 写入后删除缓存，无逐条接收回执。两通道各自保存历史、实时优先补传，断线附近可能重传；APRS 也可能漏传。位置和日志保存在系统配置的数据目录中。</p>
 </div></div>
 <script src="/js/traccar-satellites.js?v=0.1.2"></script>
-<script src="/js/traccar-rtk.js?v=0.3.2"></script>
+<script src="/js/traccar-rtk.js?v=0.3.8"></script>
 <script>
 events.push(function() {
     TrackerSatellites.init();

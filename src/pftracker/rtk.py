@@ -13,6 +13,33 @@ import time
 
 from .ntrip import Ntrip
 from .rtcm import sentence
+from .config import DEFAULTS
+
+
+def position_consistency(gga, solution, max_distance=DEFAULTS['rtk_max_gga_distance']):
+    """Compare nearby real epochs without extrapolating either reported position.
+
+    RMC speed is in knots. Allow the travelled distance between epochs so a
+    one-second solver delay at road speed does not look like a position jump.
+    Missing speed adds no allowance; invalid/mismatched fixes cannot cross-check.
+    """
+    raw = gga.get('fix')
+    if not gga.get('valid') or not raw or not solution:
+        return None
+    values = [p.get(k) for p in (raw, solution) for k in ('lat', 'lon', 'epoch')]
+    if not all(isinstance(v, (int, float)) and math.isfinite(v) for v in values):
+        return None
+    dt = abs(solution['epoch']-raw['epoch'])
+    if dt > 1.5:
+        return None
+    lat1, lat2 = math.radians(raw['lat']), math.radians(solution['lat'])
+    dlon = math.radians(solution['lon']-raw['lon'])
+    hav = math.sin((lat2-lat1)/2)**2 + math.cos(lat1)*math.cos(lat2)*math.sin(dlon/2)**2
+    distance = 2*6371008.8*math.asin(math.sqrt(max(0.0, min(1.0, hav))))
+    speed = raw.get('speed')
+    travel = speed*1852/3600*dt if isinstance(speed, (int, float)) and math.isfinite(speed) and speed >= 0 else 0.0
+    # Gross-error screen, independent of the solver covariance/ambiguity ratio.
+    return dict(distance=distance, limit=max_distance+travel)
 
 
 def position_gga(fix, geoid_separation, satellites):
@@ -60,6 +87,7 @@ def select_position(gga, solution, solution_age, correction_age, msm_age, config
     selected = {**gga, 'source': 'gga', 'rtk_used': False}
     reason = 'waiting for RTK solution'
     if solution:
+        consistency = position_consistency(gga, solution, config['rtk_max_gga_distance'])
         if solution['status'] not in (1,2):
             reason = 'solver has no RTK FIX/FLOAT'
         elif solution['status'] == 2 and not config['rtk_allow_float']:
@@ -78,6 +106,10 @@ def select_position(gga, solution, solution_age, correction_age, msm_age, config
             reason = 'RTK ambiguity ratio below 3'
         elif gga.get('valid') and abs(solution['epoch']-gga['fix']['epoch']) > 1.5:
             reason = 'RTK/GGA epochs do not match'
+        elif consistency is None:
+            reason = 'RTK requires valid GGA cross-check'
+        elif consistency['distance'] > consistency['limit']:
+            reason = 'RTK/GGA position disagreement'
         else:
             raw = gga.get('fix') or {}
             separation = raw.get('geoid_separation') if gga.get('valid') else None

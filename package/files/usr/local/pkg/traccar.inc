@@ -60,6 +60,7 @@ function traccar_status() {
         'sigma_horizontal' => $c['rtk_max_sigma'], 'sigma_up' => $c['rtk_max_sigma'] * 2,
         'satellites' => max(4, $c['min_sat']), 'ratio' => 3,
         'allow_float' => $c['rtk_allow_float'],
+        'gga_distance' => $c['rtk_max_gga_distance'],
     ];
     return $s;
 }
@@ -155,6 +156,7 @@ function traccar_fields($tab = 'system') {
                 'rtk_allow_float' => ['接受 RTK FLOAT','checkbox','FLOAT尚未固定模糊度，仍须通过不确定度和时效检查。关闭后只采用FIX。'],
                 'rtk_max_age' => ['最大差分年龄（秒）','number','默认10；断连、超龄、解算或原始观测过期时自动回退GGA。'],
                 'rtk_max_sigma' => ['最大水平标准差（米）','number','默认3；垂直标准差不得超过两倍。FIX还要求ratio≥3、至少4颗卫星。'],
+                'rtk_max_gga_distance' => ['RTK / GGA 最大水平偏差（米）','number','默认30，范围1–200。RTK与接收机定位偏差超限时回退GGA，也用于NTRIP上报。历元差不超过1.5秒时，自动增加速度×时间差的移动余量。越小越严格，可能拒绝有效RTK；此项用于拦截大幅漂移，不代表定位精度。无有效接收机定位时不采用RTK。'],
             ],
         ];
     }

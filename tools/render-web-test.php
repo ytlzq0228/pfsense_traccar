@@ -30,7 +30,7 @@ if ($mode === 'dashboard') {
     $_SERVER['SCRIPT_FILENAME']='/usr/local/www/index.php';
 }
 if ($mode === 'status-json') { $_GET=['action'=>'status']; }
-if ($mode === 'invalid-save' || $mode === 'save-current') {
+if (in_array($mode, ['invalid-save','save-current','save-distance'], true)) {
     require_once('/usr/local/pkg/traccar.inc');
     $view = $argv[2] ?? ($mode === 'invalid-save' ? 'traccar' : 'system');
     $_GET = ['tab' => $view];
@@ -44,7 +44,8 @@ if ($mode === 'invalid-save' || $mode === 'save-current') {
         else { $_POST[$key]=(string)$value; }
     }
     $_POST['save']='save';
-    if ($mode === 'invalid-save') { $_POST['upload_rate']='0'; }
+    if ($mode === 'invalid-save') { $_POST[$view === 'rtk' ? 'rtk_max_gga_distance' : 'upload_rate']='0'; }
+    if ($mode === 'save-distance') { $_POST['rtk_max_gga_distance']=$argv[3] ?? '30'; }
     $_SERVER['REQUEST_METHOD']='POST';
     // Only this isolated CLI harness skips browser CSRF middleware.
     $nocsrf = true;

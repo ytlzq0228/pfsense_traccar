@@ -31,7 +31,7 @@ from .usb import CH340
 from .temperature import read_temperature
 from .aprs import Sender as APRSSender, make_item as make_aprs_item
 from .rtcm import MixedStream, sentence
-from .rtk import RTK
+from .rtk import RTK, position_consistency
 
 
 class Serial:
@@ -187,6 +187,21 @@ def make_payload(fix, config, moving, device_temp=None, diagnostics=None):
                 p[name]=round(value,3)
         if isinstance(epoch,(int,float)) and math.isfinite(epoch):
             p['rtkTimestamp']=datetime.fromtimestamp(epoch,timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z')
+        # Keep both original positions for diagnosis even when RTK is rejected.
+        # No coordinate attributes on NO_FIX telemetry, including stale fixes.
+        if fix is not None:
+            raw = g.get('fix') or {}
+            for prefix, point in (('gga', raw if g.get('valid') else {}), ('rtk', q)):
+                for key, suffix in (('lat', 'Lat'), ('lon', 'Lon')):
+                    value = point.get(key)
+                    if isinstance(value, (int, float)) and math.isfinite(value):
+                        p[prefix+suffix] = round(value, 7)
+            if g.get('valid') and isinstance(raw_epoch, (int, float)) and math.isfinite(raw_epoch):
+                p['ggaTimestamp'] = datetime.fromtimestamp(raw_epoch, timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+            consistency = position_consistency(g, q, config['rtk_max_gga_distance'])
+            if consistency is not None:
+                p['rtkGgaDistance'] = round(consistency['distance'], 3)
+                p['rtkGgaLimit'] = round(consistency['limit'], 3)
     if device_temp is not None and math.isfinite(device_temp) and -40 <= device_temp <= 150:
         p['deviceTemp'] = round(device_temp, 1)
     if fix is not None:

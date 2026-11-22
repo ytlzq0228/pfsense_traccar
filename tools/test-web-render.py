@@ -68,14 +68,16 @@ for view in ('system', 'traccar', 'aprs', 'rtk', 'status'):
             import re
             password = re.search(r'<input[^>]+name="ntrip_password"[^>]*>',html).group()
             assert not re.search(r'value="[^"]+"',password), 'NTRIP password must not be rendered'
-            for field in ('msm_enabled','rtk_enabled','ntrip_mountpoint','ntrip_username','rtk_max_age'):
+            for field in ('msm_enabled','rtk_enabled','ntrip_mountpoint','ntrip_username','rtk_max_age','rtk_max_gga_distance'):
                 assert 'name="'+field+'"' in html
+            distance = re.search(r'<input[^>]+name="rtk_max_gga_distance"[^>]*>',html).group()
+            assert 'min="1"' in distance and 'max="200"' in distance
     if view == 'status':
         assert 'id="tracker-status"' in html and 'id="tracker-sats"' in html
         assert 'id="satellite-bars"' in html and 'id="satellite-sky"' in html
         assert '/js/traccar-satellites.js?v=0.1.2' in html
         assert 'id="rtk-quality"' in html and 'id="rtk-history"' in html
-        assert '/js/traccar-rtk.js?v=0.3.2' in html and '/traccar-rtk.css?v=0.3.2' in html
+        assert '/js/traccar-rtk.js?v=0.3.8' in html and '/traccar-rtk.css?v=0.3.2' in html
         for metric in ('sigma','vertical','ratio','correction','satellites','solution'):
             assert 'id="rtk-'+metric+'-value"' in html
         for detail in ('RTK 最近错误','RTK FIX/FLOAT / 卫星','本机 RTCM 消息统计','APRS 最近报文'):
@@ -86,4 +88,5 @@ assert isinstance(status['running'], bool)
 assert 'gps' in status and 'queue' in status
 assert status['rtk']['limits']['ratio']==3
 assert status['rtk']['limits']['sigma_up']==2*status['rtk']['limits']['sigma_horizontal']
+assert 1 <= status['rtk']['limits']['gga_distance'] <= 200
 print('PASS status endpoint returns clean JSON')

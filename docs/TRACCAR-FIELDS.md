@@ -1,4 +1,4 @@
-# Traccar 上报字段（0.3.7）
+# Traccar 上报字段（0.3.8）
 
 采用 OsmAnd HTTP 表单协议。优先使用 Traccar Position 原生字段或通用属性键；RTK 没有通用原生枚举或完整质量字段，其余以自定义位置属性发送。
 
@@ -45,6 +45,11 @@ GGA 回退时省略 `accuracy`，不能拿被拒绝或过期的 RTK 标准差当
 | `rtkSolutionFresh` | 布尔 | 解算更新年龄是否在配置的 `fix_timeout` 内；不等于通过全部质量门槛 |
 | `rtkTimestamp` | UTC 字符串 | 最近原生解的 GNSS 历元；可能落后于当前 GGA |
 | `rtkGgaTimeOffset` | s | 原生 RTK 历元减原始 GGA 历元；负值表示 RTK 落后，用于排查配对失败 |
+| `ggaLat` / `ggaLon` | 度 | 原始接收机 GGA/RMC 组合定位坐标；仅在有位置报文且接收机定位有效时提供。坐标来自同历元 RMC，质量来自 GGA |
+| `ggaTimestamp` | UTC 字符串 | 上述接收机定位的原始 GNSS 历元，不改成 RTK 历元 |
+| `rtkLat` / `rtkLon` | 度 | 最近原生解的坐标，包括被拒绝的结果；仅在有位置报文时提供，须结合 `rtkTimestamp` 和采用状态判断 |
+| `rtkGgaDistance` | m | 有效接收机定位与原生解的水平球面距离；仅在历元差≤1.5 s 且有位置报文时提供，不是对真值的误差 |
+| `rtkGgaLimit` | m | 本次空间检查门槛：配置的 `rtk_max_gga_distance`（默认 30 m）＋接收机速度×历元差绝对值，速度从 knots 转为 m/s；速度未知则不加移动余量 |
 | `rtkMsmAge` | s | 本机最近 MSM 观测的接收年龄 |
 | `rtkFallbackReason` | 字符串 | 未采用软件 RTK 的原因；无回退原因为 `none` |
 | `ggaValid` | 布尔 | 原始接收机 GGA/RMC 定位在采样时是否有效 |
@@ -54,6 +59,8 @@ GGA 回退时省略 `accuracy`，不能拿被拒绝或过期的 RTK 标准差当
 | `rtcmFrames` / `rtcmCrcErrors` | 数字 | 当前 USB 连接以来，本机 RTCM 有效帧数和 CRC 错误数；重连时可能重置 |
 
 回退 GGA 时仍上报可用的原生诊断值，例如 `status=GGA`、`rtkUsed=false`、`rtkState=fix`、`rtkSolutionFresh=false` 可以同时成立，表示“最近求解器曾报告 FIX，但结果已过期，当前采用 GGA”。不能只用 `rtkState` 或 `rtkSigmaH` 判断当前定位来源。
+
+上述双坐标、`ggaTimestamp`、距离和门槛在 0.3.8 中新增，不存在于 2026-11-22 本次路测的 0.3.7 历史记录中。空间偏差超限回退原因为 `RTK/GGA position disagreement`；无法取得有效接收机交叉检查时为 `RTK requires valid GGA cross-check`。这些保护同时用于位置选择和发给 NTRIP 的 GGA。无定位遥测不携带双坐标、距离或门槛；完整分析见 [路测漂移排查](RTK-ROADTEST-20261122.md)。
 
 ## 一致性和补传
 
@@ -81,3 +88,9 @@ OsmAnd 解码器允许缺省经纬度，并通过 `getLastLocation` 标记为过
 实机在无有效位置（`position stale`）时，于北京时间 2026-11-22 16:28:49 采集首条遥测：温度 40.1°C、`status=NO_FIX`、`valid=false`、`positionSource=none`、`telemetryOnly=true`、`timestampSource=system`，含 GGA/RTK/NTRIP 状态，未含坐标、速度、航向、高度、运动判定、HDOP、位置精度或定位卫星数字段。随后状态显示 HTTP 200、队列为 0。停止周期仍为原配置 120 秒；后续 SSH 连接中断，未取回第二周期记录，未核对真实服务端数据库中的属性。
 
 安装包为 `dist/pfSense-pkg-Traccar-0.3.7.pkg`，SHA256：`ebf24ea9ad5b748d1bd32291114e008e83e4aa85ded9f62c9a7f0d132ab017c3`，本地副本与目标机一致。升级前旧包和运行配置临时备份位于目标机 `/tmp/pftracker-deploy-0.3.7/backup/`。
+
+同日合并远端后，使用提交 `6cee519` 重新构建并部署 0.3.7，纳入 macOS 元数据过滤和 Dashboard DOCTYPE 检查。目标机全部 77 项测试、包完整性、Dashboard（含已启用组件）及五页原生渲染检查通过；包中元数据文件为 0，已安装 Python 文件与该提交一致，运行配置未变。
+
+部署前补查到连续无定位遥测，系统 UTC 时间戳间隔约 119–120 秒，HTTP 200、队列为空，补足此前未完成的周期观察。部署后北京时间 16:41:57 的新遥测为 `NO_FIX`、温度 43.1°C、无坐标字段，HTTP 200、队列为空。
+
+最新 `dist/pfSense-pkg-Traccar-0.3.7.pkg` SHA256：`fae58803ce642433de047c6f55dd7e7d79319e92b6d5fff7ea7ed859636a6346`；取代上述首次构建产物，旧产物保存在本地 `dist/rollback/pfSense-pkg-Traccar-0.3.7-before-6cee519.pkg`，目标机部署备份目录为 `/tmp/pftracker-deploy-6cee519/backup/`。
