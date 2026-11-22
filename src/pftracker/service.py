@@ -128,20 +128,29 @@ def post(item, timeout):
 
 
 def make_payload(fix, config, moving, device_temp=None, diagnostics=None):
-    p = dict(id=config['device_id'], timestamp=fix['epoch'], lat=round(fix['lat'],7),
-             lon=round(fix['lon'],7), valid='true', sat=fix['sat'],
-             motion='true' if moving else 'false', fixQuality=fix['quality'])
-    if fix.get('hdop') is not None:
-        p['hdop']=fix['hdop']
-    if fix.get('accuracy') is not None:
-        p['accuracy']=round(fix['accuracy'],3)
-    if 'rtk_age' in fix:
-        p.update(positionSource='rtk_fix' if fix['quality']==4 else 'rtk_float',
-                 rtkAge=fix['rtk_age'], rtkRatio=fix['rtk_ratio'])
+    if fix is None:
+        epoch = time.time()
+        p = dict(id=config['device_id'], timestamp=epoch, valid='false',
+                 positionSource='none', status='NO_FIX', fixQuality=0, rtkUsed='false',
+                 telemetryOnly='true', timestampSource='system',
+                 telemetryTime=datetime.fromtimestamp(epoch, timezone.utc).isoformat(
+                     timespec='milliseconds').replace('+00:00', 'Z'))
     else:
-        p['positionSource']='gga'
-    p['status']={'rtk_fix':'FIX','rtk_float':'FLOAT','gga':'GGA'}[p['positionSource']]
-    p['rtkUsed']='true' if p['positionSource']!='gga' else 'false'
+        p = dict(id=config['device_id'], timestamp=fix['epoch'], lat=round(fix['lat'],7),
+                 lon=round(fix['lon'],7), valid='true', sat=fix['sat'],
+                 motion='true' if moving else 'false', fixQuality=fix['quality'],
+                 telemetryOnly='false', timestampSource='gnss')
+        if fix.get('hdop') is not None:
+            p['hdop']=fix['hdop']
+        if fix.get('accuracy') is not None:
+            p['accuracy']=round(fix['accuracy'],3)
+        if 'rtk_age' in fix:
+            p.update(positionSource='rtk_fix' if fix['quality']==4 else 'rtk_float',
+                     rtkAge=fix['rtk_age'], rtkRatio=fix['rtk_ratio'])
+        else:
+            p['positionSource']='gga'
+        p['status']={'rtk_fix':'FIX','rtk_float':'FLOAT','gga':'GGA'}[p['positionSource']]
+        p['rtkUsed']='true' if p['positionSource']!='gga' else 'false'
     p['rtkEnabled']='true' if config['rtk_enabled'] else 'false'
     if diagnostics is not None:
         # Explicit whitelist: never copy configuration, credentials or arbitrary
@@ -180,9 +189,10 @@ def make_payload(fix, config, moving, device_temp=None, diagnostics=None):
             p['rtkTimestamp']=datetime.fromtimestamp(epoch,timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z')
     if device_temp is not None and math.isfinite(device_temp) and -40 <= device_temp <= 150:
         p['deviceTemp'] = round(device_temp, 1)
-    for key in ('speed','bearing','altitude'):
-        if fix[key] is not None:
-            p[key] = round(fix[key], 3)
+    if fix is not None:
+        for key in ('speed','bearing','altitude'):
+            if fix[key] is not None:
+                p[key] = round(fix[key], 3)
     return p
 
 
@@ -229,6 +239,7 @@ class Service:
         self.aprs = APRSSender(config, self.aprs_outbox, self.stop, self.log)
         self.aprs_worker = threading.Thread(target=self.aprs.run, daemon=True)
         self.storage_errors = {}
+        self.last_traccar_sample = None
         self.rtk = RTK(config,self.stop) if config['rtk_enabled'] else None
 
     def update_temperature(self):
@@ -305,8 +316,24 @@ class Service:
             if self.storage_errors.get(channel) != message:
                 self.log.error('Cannot queue position: %s', message)
             self.storage_errors[channel] = message
-            sampler.last_sample = None
+            if fix is not None:
+                sampler.last_sample = None
         self.storage_error = '; '.join(self.storage_errors.values())
+
+    def sample_traccar(self, gps, sampler, now, diagnostics):
+        fix = sampler.choose(gps, now)
+        if not self.c['traccar_enabled']:
+            return
+        if fix is None:
+            if gps['valid']:
+                return
+            if (self.last_traccar_sample is not None and
+                    now-self.last_traccar_sample < self.c['stopped_interval']):
+                return
+        # Pace no-fix attempts even if storage fails, rather than retrying on
+        # every reader iteration. Never advance the sampler's GNSS epoch.
+        self.last_traccar_sample = now
+        self.capture(fix, sampler, diagnostics=diagnostics)
 
     def run(self):
         parser, sampler, source = NMEA(), Sampler(self.c), None
@@ -371,7 +398,7 @@ class Service:
                 gps = raw_gps
                 rtk_state = {'state':'disabled'}
                 if self.rtk:
-                    self.rtk.ntrip.set_gga(latest_gga if gps['valid'] else None)
+                    self.rtk.ntrip.set_gga(latest_gga if gps['valid'] else None, raw_gps)
                     rtk_state=self.rtk.snapshot()
                     gps=self.rtk.select(gps,rtk_state)
                 else:
@@ -380,11 +407,9 @@ class Service:
                 if state != last_state:
                     self.log.info('GPS state: %s', gps['reason'])
                     last_state = state
-                fix = sampler.choose(gps, now)
-                if fix and self.c['traccar_enabled']:
-                    diagnostics=dict(rtk=rtk_state,gga=raw_gps,rtcm=framing.snapshot(now),
-                                     fallback_reason=gps.get('fallback_reason'))
-                    self.capture(fix, sampler, diagnostics=diagnostics)
+                diagnostics=dict(rtk=rtk_state,gga=raw_gps,rtcm=framing.snapshot(now),
+                                 fallback_reason=gps.get('fallback_reason'))
+                self.sample_traccar(gps, sampler, now, diagnostics)
                 aprs_fix = aprs_sampler.choose(gps, now)
                 if aprs_fix and self.c['aprs_enabled']:
                     self.capture(aprs_fix, aprs_sampler, aprs=True)

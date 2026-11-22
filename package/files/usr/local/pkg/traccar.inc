@@ -76,7 +76,7 @@ function traccar_fields($tab = 'system') {
         ],
         '定位与采样' => [
             'moving_interval' => ['移动间隔（秒）','number','默认 1；按 GPS 实际输出频率采样，不重复制造轨迹点。'],
-            'stopped_interval' => ['停止间隔（秒）','number','默认 120；首次定位和恢复定位立即采样。'],
+            'stopped_interval' => ['停止间隔（秒）','number','默认 120；无有效定位时也按此周期上报温度和状态；首次定位和恢复定位立即采样。'],
             'speed_threshold' => ['移动速度阈值（km/h）','number','达到此速度并持续满足移动确认时间后进入移动状态。'],
             'speed_hysteresis' => ['速度回差（km/h）','number','停止阈值 = 移动阈值 − 回差，用于减少状态抖动。'],
             'move_delay' => ['移动确认时间（秒）','number','默认 3。'],

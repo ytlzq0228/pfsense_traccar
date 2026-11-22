@@ -85,13 +85,17 @@ os._exit(9)
                 time.sleep(0.4)
                 frozen=service.outbox.stats()['count']
                 time.sleep(1.3)
-                self.assertEqual(service.outbox.stats()['count'],frozen)
+                self.assertGreater(service.outbox.stats()['count'],frozen)
                 controls['network']=True
                 until(lambda:service.outbox.stats()['count']==0,timeout=15)
-                self.assertEqual(len(controls['accepted']),frozen)
+                self.assertGreater(len(controls['accepted']),frozen)
+                telemetry=[p for p in controls['accepted'] if p.get('telemetryOnly')==['true']]
+                self.assertTrue(telemetry)
+                self.assertTrue(all(p['valid']==['false'] and 'lat' not in p and 'lon' not in p for p in telemetry))
                 self.assertTrue(all(p['timestamp'][0].endswith('Z') for p in controls['accepted']))
                 controls['gps']=True
-                until(lambda:len(controls['accepted'])>frozen)
+                previous_positions=sum(p.get('valid')==['true'] for p in controls['accepted'])
+                until(lambda:sum(p.get('valid')==['true'] for p in controls['accepted'])>previous_positions)
                 controls['disconnect']=True
                 until(lambda:controls['opens']>=2)
                 before=len(controls['accepted'])

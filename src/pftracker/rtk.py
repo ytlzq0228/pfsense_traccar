@@ -12,6 +12,27 @@ import threading
 import time
 
 from .ntrip import Ntrip
+from .rtcm import sentence
+
+
+def position_gga(fix, geoid_separation, satellites):
+    """Encode RTK position with the original GGA satellite field and height reference."""
+    def coordinate(value, width):
+        # Round before splitting degrees/minutes so minutes never become 60.
+        degrees, minutes = divmod(round(abs(value)*60*10000000), 600000000)
+        return f'{degrees:0{width}d}{minutes/10000000:010.7f}'
+
+    def decimal(value, places):
+        return '' if value is None else f'{value:.{places}f}'
+
+    utc = datetime.fromtimestamp(round(fix['epoch'], 3), timezone.utc)
+    fields = ['GPGGA', utc.strftime('%H%M%S.%f')[:-3],
+              coordinate(fix['lat'], 2), 'S' if fix['lat'] < 0 else 'N',
+              coordinate(fix['lon'], 3), 'W' if fix['lon'] < 0 else 'E',
+              str(fix['quality']), satellites, decimal(fix['hdop'], 2),
+              decimal(fix['altitude'], 3), 'M', decimal(geoid_separation, 3), 'M',
+              decimal(abs(fix['rtk_age']), 1), '']
+    return sentence(','.join(fields))
 
 
 def parse_solution(line):
@@ -84,7 +105,8 @@ class RTK:
         self.state, self.error, self.dropped = 'starting', '', 0
         self.process = None
         self.connected_inputs = 0
-        self.ntrip = Ntrip(config, stop, lambda frame: self.feed(self.base, frame), self.reset)
+        self.ntrip = Ntrip(config, stop, lambda frame: self.feed(self.base, frame), self.reset,
+                           self.ntrip_gga)
         self.worker = threading.Thread(target=self.run, daemon=True)
         self.network_worker = threading.Thread(target=self.ntrip.run, daemon=True)
 
@@ -138,6 +160,17 @@ class RTK:
         state = self.snapshot() if state is None else state
         return select_position(gga, state['solution'], state['solution_age'],
                                state['ntrip']['correction_age'], state['msm_age'], self.c)
+
+    def ntrip_gga(self, line, position):
+        if not position or not position['valid']:
+            return line
+        selected = self.select(position)
+        if not selected['rtk_used']:
+            return line
+        # Preserve the receiver's field verbatim, not the solver's smaller
+        # satellite subset or an older assembled RMC/GGA snapshot's count.
+        satellites = line.decode('ascii').split(',')[7]
+        return position_gga(selected['fix'], position['fix'].get('geoid_separation'), satellites)
 
     @staticmethod
     def listener():

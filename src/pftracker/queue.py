@@ -38,11 +38,16 @@ class Outbox:
         with self.lock, self.db:
             # Dedup across process and machine restarts, per device and destination.
             identity = url + '\n' + payload['id']
+            # Telemetry has no GNSS epoch to deduplicate. Its cadence is
+            # monotonic; wall-clock corrections must not suppress reports or
+            # advance the watermark used by real positions after recovery.
+            telemetry = payload.get('telemetryOnly') == 'true'
             last = self._get('last_epoch:' + identity, 0)
-            if payload['timestamp'] <= last:
+            if not telemetry and payload['timestamp'] <= last:
                 return False
             self.db.execute('INSERT INTO points(epoch,body,bytes) VALUES (?,?,?)', (payload['timestamp'], body, size))
-            self._set('last_epoch:' + identity, payload['timestamp'])
+            if not telemetry:
+                self._set('last_epoch:' + identity, payload['timestamp'])
             count, used = self.db.execute('SELECT COUNT(*),COALESCE(SUM(bytes),0) FROM points').fetchone()
             dropped = 0
             # Delete in bounded batches; keep the newest points under both limits.
