@@ -32,6 +32,8 @@ from .temperature import read_temperature
 from .aprs import Sender as APRSSender, make_item as make_aprs_item
 from .rtcm import MixedStream, sentence
 from .rtk import RTK, position_consistency
+from .ntrip import Ntrip
+from .recording import Recorder
 
 
 class Serial:
@@ -255,7 +257,13 @@ class Service:
         self.aprs_worker = threading.Thread(target=self.aprs.run, daemon=True)
         self.storage_errors = {}
         self.last_traccar_sample = None
-        self.rtk = RTK(config,self.stop) if config['rtk_enabled'] else None
+        self.recording = Recorder(config)
+        self.rtk = RTK(config,self.stop,recorder=self.recording) if config['rtk_enabled'] else None
+        # Recording can compare raw inputs while production keeps using GGA.
+        # Reuse RTK's connection when enabled; otherwise open one recorder-only
+        # NTRIP connection using the original GGA, never a second USB reader.
+        self.debug_ntrip = Ntrip(config,self.stop,lambda frame:self.recording.record(1,frame)) if config['debug_recording'] and not self.rtk else None
+        self.debug_network = threading.Thread(target=self.debug_ntrip.run,daemon=True) if self.debug_ntrip else None
 
     def update_temperature(self):
         # Hardware reads never block the USB acquisition or HTTP sender.
@@ -361,6 +369,9 @@ class Service:
         self.temperature_worker.start()
         self.sent_worker.start()
         self.aprs_worker.start()
+        self.recording.start()
+        if self.debug_network:
+            self.debug_network.start()
         if self.rtk:
             self.rtk.start()
         try:
@@ -383,11 +394,13 @@ class Service:
                         lines=[]
                         for kind,message in framing.feed(source.read()):
                             if kind=='rtcm':
+                                self.recording.record(0,message)
                                 if self.rtk: self.rtk.feed_rover(message)
                             else:
                                 parsed=parser.feed(message,time.monotonic())
                                 lines.extend(parsed)
                                 for line in parsed:
+                                    self.recording.record(3,(line+'\r\n').encode('ascii'))
                                     if line[3:6]=='GGA': latest_gga=line
                         if lines:
                             last_valid_data, backoff = time.monotonic(), 1
@@ -404,6 +417,8 @@ class Service:
                         source = None
                     parser.valid, parser.reason = False, str(e)
                     latest_gga = None
+                    self.recording.receiver_lost()
+                    if self.debug_ntrip: self.debug_ntrip.set_gga(None)
                     if self.rtk: self.rtk.receiver_lost()
                     reconnect_at = time.monotonic()+backoff
                     self.log.warning('GPS unavailable: %s; retry in %ss', e, backoff)
@@ -418,6 +433,9 @@ class Service:
                     gps=self.rtk.select(gps,rtk_state)
                 else:
                     gps.update(source='gga',rtk_used=False)
+                    if self.debug_ntrip:
+                        self.debug_ntrip.set_gga(latest_gga if gps['valid'] else None, raw_gps)
+                        rtk_state['ntrip'] = self.debug_ntrip.snapshot()
                 state = (gps['valid'], gps['reason'])
                 if state != last_state:
                     self.log.info('GPS state: %s', gps['reason'])
@@ -429,13 +447,19 @@ class Service:
                 if aprs_fix and self.c['aprs_enabled']:
                     self.capture(aprs_fix, aprs_sampler, aprs=True)
                 if now >= next_status:
+                    self.recording.record(5,json.dumps(dict(
+                        gga=dict(valid=raw_gps['valid'],fix=raw_gps.get('fix')),
+                        selected_source=gps.get('source'), fallback_reason=gps.get('fallback_reason'),
+                        solution=rtk_state.get('solution'), solver_state=rtk_state.get('state'),
+                        solver_dropped_frames=rtk_state.get('dropped_frames'), ntrip=rtk_state.get('ntrip'),
+                        rtcm=framing.snapshot(now)),separators=(',',':')).encode(),now)
                     with self.state_lock:
                         network = dict(self.network)
                     device_temp, temp_source = self.temperature_snapshot()
                     state = dict(device_temp=device_temp, device_temp_source=temp_source, version=__version__, pid=os.getpid(), updated=time.time(), started=self.started,
                                  gps=gps, moving=sampler.moving, queue=self.outbox.stats(), network=network,
                                  aprs={**self.aprs.snapshot(), 'queue': self.aprs_outbox.stats()},
-                                 rtcm=framing.snapshot(now), rtk=rtk_state,
+                                 rtcm=framing.snapshot(now), rtk=rtk_state, recording=self.recording.snapshot(),
                                  storage_error=self.storage_error, free_bytes=shutil.disk_usage(self.directory).free,
                                  source=self.c['source'], device=getattr(source, 'name', self.c['serial_path']) if source else None)
                     atomic_json(self.status, state)
@@ -446,6 +470,10 @@ class Service:
                 source.close()
             if self.rtk:
                 self.rtk.close()
+            if self.debug_ntrip:
+                self.debug_ntrip.close()
+                self.debug_network.join(timeout=7)
+            self.recording.close()
             self.temperature_worker.join(timeout=1)
             self.sent_worker.join(timeout=self.c['http_timeout']+2)
             self.aprs_worker.join(timeout=self.c['aprs_timeout']+2)

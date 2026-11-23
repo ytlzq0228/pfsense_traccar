@@ -30,6 +30,21 @@ class ReplayTests(unittest.TestCase):
                 p.write_bytes(data)
                 with self.assertRaises(ValueError):list(replay.records(p,10))
 
+    def test_usb_chunks_metadata_and_multiple_run_selection(self):
+        record=lambda at,source,payload:struct.pack('!dBI',at,source,len(payload))+payload
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            prefix='capture-20261122T000000Z-test'
+            (root/(prefix+'-000001.rtkcap')).write_bytes(record(10,4,b'{"format":"pftracker-rtkcap-v1"}')+record(10,0,frame(1077)))
+            (root/(prefix+'-000002.rtkcap')).write_bytes(record(11,3,b'NMEA')+record(11.2,1,frame(1074))+record(11.3,5,b'{}'))
+            rows=list(replay.records(root,20))
+            self.assertEqual(len(rows),2)
+            self.assertAlmostEqual(rows[1][0],1.2)
+            (root/'capture-20261122T010000Z-other-000001.rtkcap').write_bytes(record(20,0,frame(1077)))
+            with self.assertRaisesRegex(ValueError,'Multiple recording runs'):
+                list(replay.records(root,20))
+            self.assertEqual(len(list(replay.records(root,20,prefix))),2)
+
     def test_summary_rejects_bad_quality_and_resets_fix_run(self):
         engine=replay.Replay('/unused',{})
         base=dict(status=1,sat=8,sigma_horizontal=.1,sigma_up=.2,age=1,ratio=4)

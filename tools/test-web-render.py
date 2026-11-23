@@ -68,7 +68,7 @@ for view in ('system', 'traccar', 'aprs', 'rtk', 'status'):
             import re
             password = re.search(r'<input[^>]+name="ntrip_password"[^>]*>',html).group()
             assert not re.search(r'value="[^"]+"',password), 'NTRIP password must not be rendered'
-            for field in ('msm_enabled','rtk_enabled','ntrip_mountpoint','ntrip_username','rtk_max_age','rtk_max_gga_distance'):
+            for field in ('msm_enabled','rtk_enabled','ntrip_mountpoint','ntrip_username','rtk_max_age','rtk_max_gga_distance','debug_recording','debug_usb_device','debug_record_mb'):
                 assert 'name="'+field+'"' in html
             distance = re.search(r'<input[^>]+name="rtk_max_gga_distance"[^>]*>',html).group()
             assert 'min="1"' in distance and 'max="200"' in distance
@@ -82,6 +82,7 @@ for view in ('system', 'traccar', 'aprs', 'rtk', 'status'):
             assert 'id="rtk-'+metric+'-value"' in html
         for detail in ('RTK 最近错误','RTK FIX/FLOAT / 卫星','本机 RTCM 消息统计','APRS 最近报文'):
             assert detail in html, 'Existing detailed information must remain'
+        assert 'Debug 录制状态' in html and '本次移动站 / 基站录制记录' in html
     print('PASS tab destinations, active state and rendered content:', view)
 status = json.loads(subprocess.check_output(['php', str(helper), 'status-json'], text=True))
 assert isinstance(status['running'], bool)

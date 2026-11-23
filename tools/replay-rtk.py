@@ -3,7 +3,8 @@
 
 Only loopback native solvers are used. No USB, NTRIP login or position upload.
 Input records: network byte order double monotonic seconds, byte source,
-uint32 length, payload. Sources 0/1 are rover/base RTCM; 2 is original CSV.
+uint32 length, payload. Sources 0/1 are rover/base RTCM; 2 is original CSV,
+3 NMEA, 4 metadata, 5 diagnostics. A USB chunk directory is also accepted.
 """
 import argparse
 from collections import Counter
@@ -14,6 +15,8 @@ import statistics
 import struct
 import threading
 import time
+import math
+import warnings
 
 from pftracker.config import DEFAULTS
 from pftracker.rtk import RTK
@@ -54,23 +57,36 @@ class Replay(RTK):
                     age_median=statistics.median(x['age'] for x in self.results) if self.results else None)
 
 
-def records(path,seconds):
-    data=path.read_bytes();offset=0;first=None
-    while offset+13<=len(data):
-        at,source,size=struct.unpack_from('!dBI',data,offset);offset+=13
-        if size>16384 or source not in (0,1,2):raise ValueError('Invalid capture record')
-        if offset+size>len(data):break
-        frame=data[offset:offset+size];offset+=size
-        if first is None:first=at
-        if at-first>seconds:break
-        if source in (0,1):
-            if len(frame)<8 or frame[0]!=0xd3:raise ValueError('Invalid RTCM input record')
-            yield at-first,source,frame
+def records(path,seconds,run=None):
+    paths=sorted(path.glob('capture-*.rtkcap')) if path.is_dir() else [path]
+    if run:
+        paths=[p for p in paths if p.name.rsplit('-',1)[0]==run]
+    if path.is_dir() and len({p.name.rsplit('-',1)[0] for p in paths})>1:
+        raise ValueError('Multiple recording runs; select one with --run capture-UTC-ID')
+    first=None
+    for path in paths:
+        data=path.read_bytes();offset=0
+        while offset+13<=len(data):
+            at,source,size=struct.unpack_from('!dBI',data,offset);offset+=13
+            if not math.isfinite(at) or size>16384 or source not in range(6):
+                raise ValueError('Invalid capture record')
+            if offset+size>len(data):break
+            frame=data[offset:offset+size];offset+=size
+            if first is None:first=at
+            if at-first>seconds:return
+            if source==4:
+                meta=json.loads(frame)
+                if meta.get('dropped_records'):
+                    warnings.warn('Recording contains dropped records; replay is incomplete')
+            if source in (0,1):
+                if len(frame)<8 or frame[0]!=0xd3:raise ValueError('Invalid RTCM input record')
+                yield at-first,source,frame
 
 
 def main():
     p=argparse.ArgumentParser()
     p.add_argument('capture',type=Path)
+    p.add_argument('--run',help='capture-UTC-ID prefix when a USB directory contains multiple runs')
     p.add_argument('--seconds',type=int,default=180)
     p.add_argument('--executable',default='/usr/local/libexec/pftracker-rtkrcv')
     p.add_argument('--output',type=Path,required=True)
@@ -96,7 +112,7 @@ def main():
     chosen=a.profiles.split(',')
     if any(name not in profiles for name in chosen):raise ValueError('Unknown replay profile')
     profiles={name:profiles[name] for name in chosen}
-    recorded=list(records(a.capture,a.seconds))
+    recorded=list(records(a.capture,a.seconds,a.run))
     if not recorded:raise ValueError('Capture contains no RTCM records')
     if 'self.diag' in inspect.getsource(RTK.__init__):
         raise RuntimeError('Replay requires clean application source, without temporary capture hooks')

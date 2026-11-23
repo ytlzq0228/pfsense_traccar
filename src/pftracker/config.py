@@ -19,7 +19,8 @@ DEFAULTS = dict(enabled=False, source='ch340', usb_selector='', baud=230400,
                 msm_enabled=False, msm_mode='msm7', rtk_enabled=False,
                 ntrip_host='rtk.ntrip.qxwz.com', ntrip_port=8002, ntrip_mountpoint='AUTO',
                 ntrip_username='', ntrip_password='', rtk_allow_float=True,
-                rtk_max_age=10, rtk_max_sigma=3, rtk_max_gga_distance=30)
+                rtk_max_age=10, rtk_max_sigma=3, rtk_max_gga_distance=30,
+                debug_recording=False, debug_usb_device='/dev/gpt/TRACCAR_DEBUG', debug_record_mb=128)
 RANGES = dict(baud=(4800,230400), moving_interval=(1,3600), stopped_interval=(1,86400),
               speed_threshold=(0.1,200), speed_hysteresis=(0,50), move_delay=(0,120), stop_delay=(0,600),
               fix_timeout=(2,60), min_sat=(0,64), max_hdop=(0.5,99), max_points=(10,1000000),
@@ -27,8 +28,9 @@ RANGES = dict(baud=(4800,230400), moving_interval=(1,3600), stopped_interval=(1,
               log_mb=(1,20), log_backups=(1,10), aprs_port=(1,65535),
               aprs_moving_interval=(30,3600), aprs_stopped_interval=(30,86400),
               aprs_timeout=(1,30), aprs_upload_interval=(5,300), ntrip_port=(1,65535),
-              rtk_max_age=(1,60), rtk_max_sigma=(0.01,50), rtk_max_gga_distance=(1,200))
-INTEGERS = {'baud','min_sat','max_points','queue_mb','reserve_mb','log_mb','log_backups','aprs_port','ntrip_port'}
+              rtk_max_age=(1,60), rtk_max_sigma=(0.01,50), rtk_max_gga_distance=(1,200),
+              debug_record_mb=(8,4096))
+INTEGERS = {'baud','min_sat','max_points','queue_mb','reserve_mb','log_mb','log_backups','aprs_port','ntrip_port','debug_record_mb'}
 
 
 def validate(data):
@@ -37,7 +39,7 @@ def validate(data):
     if unknown:
         raise ValueError('Unknown settings: ' + ', '.join(sorted(unknown)))
     for key in ('enabled','traccar_enabled','aprs_enabled','log_positions','log_nmea',
-                'msm_enabled','rtk_enabled','rtk_allow_float'):
+                'msm_enabled','rtk_enabled','rtk_allow_float','debug_recording'):
         if type(config[key]) is not bool:
             raise ValueError(key + ' must be boolean')
     for key, (low, high) in RANGES.items():
@@ -101,6 +103,11 @@ def validate(data):
         raise ValueError('NTRIP username must not contain colon')
     if config['rtk_enabled'] and (not config['msm_enabled'] or not config['ntrip_username'] or not config['ntrip_password']):
         raise ValueError('RTK requires MSM output and NTRIP credentials')
+    if not isinstance(config['debug_usb_device'], str) or not re.fullmatch(
+            r'/dev/(?:gpt/[A-Za-z0-9_-]+|msdosfs/[A-Za-z0-9_-]+|da[0-9]+p[0-9]+)', config['debug_usb_device']):
+        raise ValueError('Debug USB device must be a GPT/FAT label or /dev/daNpN partition')
+    if config['debug_recording'] and (not config['msm_enabled'] or not config['ntrip_username'] or not config['ntrip_password']):
+        raise ValueError('Debug recording requires MSM output and NTRIP credentials')
     return config
 
 

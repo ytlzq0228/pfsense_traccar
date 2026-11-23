@@ -30,7 +30,7 @@ if ($mode === 'dashboard') {
     $_SERVER['SCRIPT_FILENAME']='/usr/local/www/index.php';
 }
 if ($mode === 'status-json') { $_GET=['action'=>'status']; }
-if (in_array($mode, ['invalid-save','save-current','save-distance'], true)) {
+if (in_array($mode, ['invalid-save','save-current','save-distance','save-debug'], true)) {
     require_once('/usr/local/pkg/traccar.inc');
     $view = $argv[2] ?? ($mode === 'invalid-save' ? 'traccar' : 'system');
     $_GET = ['tab' => $view];
@@ -46,6 +46,12 @@ if (in_array($mode, ['invalid-save','save-current','save-distance'], true)) {
     $_POST['save']='save';
     if ($mode === 'invalid-save') { $_POST[$view === 'rtk' ? 'rtk_max_gga_distance' : 'upload_rate']='0'; }
     if ($mode === 'save-distance') { $_POST['rtk_max_gga_distance']=$argv[3] ?? '30'; }
+    if ($mode === 'save-debug') {
+        if (($argv[3] ?? '0') === '1') { $_POST['debug_recording']='yes'; }
+        else { unset($_POST['debug_recording']); }
+        $_POST['debug_usb_device']=$argv[4] ?? $current['debug_usb_device'];
+        $_POST['debug_record_mb']=$argv[5] ?? (string)$current['debug_record_mb'];
+    }
     $_SERVER['REQUEST_METHOD']='POST';
     // Only this isolated CLI harness skips browser CSRF middleware.
     $nocsrf = true;

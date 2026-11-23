@@ -128,8 +128,9 @@ def select_position(gga, solution, solution_age, correction_age, msm_age, config
 
 
 class RTK:
-    def __init__(self, config, stop, executable='/usr/local/libexec/pftracker-rtkrcv'):
+    def __init__(self, config, stop, executable='/usr/local/libexec/pftracker-rtkrcv', recorder=None):
         self.c, self.stop, self.executable = config, stop, executable
+        self.recorder = recorder
         self.lock = threading.Lock()
         self.restart = threading.Event()
         self.rover, self.base = queue.Queue(128), queue.Queue(128)
@@ -137,16 +138,20 @@ class RTK:
         self.state, self.error, self.dropped = 'starting', '', 0
         self.process = None
         self.connected_inputs = 0
-        self.ntrip = Ntrip(config, stop, lambda frame: self.feed(self.base, frame), self.reset,
+        self.ntrip = Ntrip(config, stop, self.feed_base, self.reset,
                            self.ntrip_gga)
         self.worker = threading.Thread(target=self.run, daemon=True)
         self.network_worker = threading.Thread(target=self.ntrip.run, daemon=True)
+        if recorder:
+            recorder.solver_config = self.configuration([0, 0, 0])
 
     def start(self):
         self.worker.start()
         self.network_worker.start()
 
     def reset(self):
+        if self.recorder:
+            self.recorder.record(5,b'{"event":"solver_reset"}')
         for q in (self.rover,self.base):
             while not q.empty():
                 try: q.get_nowait()
@@ -176,6 +181,11 @@ class RTK:
             with self.lock:
                 self.last_msm = time.monotonic()
         self.feed(self.rover, frame)
+
+    def feed_base(self, frame):
+        if self.recorder:
+            self.recorder.record(1, frame)
+        self.feed(self.base, frame)
 
     def snapshot(self):
         now = time.monotonic()
@@ -296,6 +306,8 @@ class RTK:
                             except (ValueError, UnicodeError):
                                 continue
                             if sol:
+                                if self.recorder:
+                                    self.recorder.record(2, bytes(line)+b'\n')
                                 with self.lock:
                                     if self.solution is None or sol['epoch'] > self.solution['epoch']:
                                         self.solution, self.solution_at = sol, time.monotonic()

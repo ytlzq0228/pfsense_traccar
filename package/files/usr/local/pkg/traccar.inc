@@ -158,6 +158,11 @@ function traccar_fields($tab = 'system') {
                 'rtk_max_sigma' => ['最大水平标准差（米）','number','默认3；垂直标准差不得超过两倍。FIX还要求ratio≥3、至少4颗卫星。'],
                 'rtk_max_gga_distance' => ['RTK / GGA 最大水平偏差（米）','number','默认30，范围1–200。RTK与接收机定位偏差超限时回退GGA，也用于NTRIP上报。历元差不超过1.5秒时，自动增加速度×时间差的移动余量。越小越严格，可能拒绝有效RTK；此项用于拦截大幅漂移，不代表定位精度。无有效接收机定位时不采用RTK。'],
             ],
+            'Debug 调试录制（USB）' => [
+                'debug_recording' => ['开启原始观测录制','checkbox','收到非空卫星MSM观测时，录制移动站与基站RTCM、星历、NMEA、时间标签及解算诊断；无观测时暂停。需开启MSM并配置NTRIP，可保持软件RTK关闭；基站差分仍需有效GGA才能建立连接。'],
+                'debug_usb_device' => ['USB FAT 分区','text','例如 /dev/gpt/VEHICLE_BACKUP；推荐稳定的GPT标签。只支持已有FAT分区，不格式化磁盘。数据在USB的 pftracker-debug 目录，未挂载或写入失败时不写入系统盘。'],
+                'debug_record_mb' => ['录制总容量上限（MiB）','number','默认128，范围8–4096；保留至少32 MiB可用空间。达到上限停止写入，不删除旧录制或USB备份。复制并清理旧录制后自动恢复。约每10秒短时挂载写入并卸载，与本机USB备份互斥；异常与丢弃计数见状态页。'],
+            ],
         ];
     }
     unset($fields['基本设置']['server_url'], $fields['基本设置']['device_id'],

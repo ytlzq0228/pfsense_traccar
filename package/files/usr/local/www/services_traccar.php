@@ -47,7 +47,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             elseif (is_int($default) || is_float($default)) {
                 $raw = trim((string)($_POST[$key] ?? ''));
                 if (!is_numeric($raw)) { $input_errors[] = "$key: 必须填写数字"; continue; }
-                $integer_fields = ['baud','min_sat','max_points','queue_mb','reserve_mb','log_mb','log_backups','aprs_port','ntrip_port'];
+                $integer_fields = ['baud','min_sat','max_points','queue_mb','reserve_mb','log_mb','log_backups','aprs_port','ntrip_port','debug_record_mb'];
                 if (in_array($key,$integer_fields,true) && (float)$raw != (int)$raw) { $input_errors[] = "$key: 必须填写整数"; }
                 $candidate[$key] = in_array($key,$integer_fields,true) ? (int)$raw : (float)$raw;
             } else {
@@ -104,6 +104,7 @@ if ($tab !== 'status') {
             elseif ($type === 'select') { $field = new Form_Select($key,$label,$settings[$key],$spec[3]); $field->setHelp($help); }
             else { $field = new Form_Input($key,$label,$type,$type === 'password' ? '' : $settings[$key]); $field->setHelp($help); if ($type==='number') { $field->setAttribute('step','any'); } }
             if ($key === 'rtk_max_gga_distance') { $field->setAttribute('min','1'); $field->setAttribute('max','200'); }
+            if ($key === 'debug_record_mb') { $field->setAttribute('min','8'); $field->setAttribute('max','4096'); $field->setAttribute('step','1'); }
             $section->addInput($field);
             if ($tab === 'aprs' && $key === 'aprs_symbol') {
                 $section->addInput(new Form_StaticText('选择图标', file_get_contents('/usr/local/www/traccar-symbols/picker.html')));
@@ -224,7 +225,8 @@ events.push(function() {
             if (window.TrackerRTK) TrackerRTK.render(s, live);
             document.getElementById('refresh-state').textContent = '更新于 ' + date(s.updated);
             const body = document.getElementById('tracker-status'); body.replaceChildren();
-            const r=s.rtk||{}, nr=r.ntrip||{}, rs=r.solution||{}, ms=s.rtcm||{};
+            const r=s.rtk||{}, nr=r.ntrip||{}, rs=r.solution||{}, ms=s.rtcm||{}, rec=s.recording||{};
+            const recStates={disabled:'未启用',waiting_signal:'已开启，等待非空卫星观测',buffering:'正在缓存，等待USB写入',recording:'录制中',storage_error:'USB不可用或写入暂停'};
             const values = [
                 ['服务', s.running ? (s.stale ? '进程运行，状态已过期' : '运行中') : '已停止'],
                 ['GPS',live ? g.reason : '当前不可用（下方为最后状态）'],['读取设备',s.device],
@@ -248,6 +250,13 @@ events.push(function() {
                 ['本机 RTCM帧 / CRC错误',fmt(ms.valid_frames)+' / '+fmt(ms.bad_crc)],
                 ['本机 RTCM 消息统计',Object.entries(ms.types||{}).map(([id,v])=>id+': '+v.count+(v.satellites == null ? '' : ' ('+v.satellites+'颗)')).join('；') || '等待'],
                 ['坐标框架',r.datum || 'WGS84'],
+                ['Debug 录制状态',live ? recStates[rec.state]||'未知' : '当前不可用'],
+                ['录制 USB / 目录',fmt(rec.device)+' / '+fmt(rec.directory)],
+                ['本次写入 / 容量上限',((rec.written_bytes||0)/1048576).toFixed(2)+' / '+fmt(rec.max_mb)+' MiB'],
+                ['本次移动站 / 基站录制记录',fmt((rec.records||{})['0'])+' / '+fmt((rec.records||{})['1'])],
+                ['录制文件数 / 丢弃记录数',fmt(rec.files)+' / '+fmt(rec.dropped_records)],
+                ['最近录制文件',rec.last_file||'—'],['最近USB写入',date(rec.last_write)],
+                ['录制最近错误',rec.last_error||'无'],
                 ['Traccar 上传状态',fmt(n.state)+' · HTTP '+fmt(n.last_http)],['最近上传错误',n.last_error || '无'],
                 ['待传点数 / 数据预算占用',fmt(q.count)+' / '+((q.payload_bytes||0)/1048576).toFixed(2)+' MiB'],
                 ['最早 / 最新待传时间',date(q.oldest)+' / '+date(q.newest)],
@@ -265,6 +274,8 @@ events.push(function() {
             values.forEach(v=>row(body,v));
             const warnings=[];
             if (s.storage_error) warnings.push(s.storage_error);
+            if (rec.last_error) warnings.push('Debug录制: '+rec.last_error);
+            if (rec.dropped_records) warnings.push('Debug录制有 '+rec.dropped_records+' 条记录未保存；该录制不完整。');
             if (q.dropped) warnings.push('缓存达到上限，累计淘汰最旧未上传点 '+q.dropped+' 个。');
             if (aq.dropped) warnings.push('APRS 缓存达到上限，累计淘汰 '+aq.dropped+' 个点。');
             if (a.last_error) warnings.push('APRS: '+a.last_error);

@@ -21,12 +21,14 @@
 
 不包含 APRS 消息收发、射频/TNC 接入、群晖上传、OLED、GPIO 或蓝牙 IMU。RTK 在主机软件中解算，差分不注入 LC76G；不将 LC76G 视为内置 RTK 模组。
 
+0.3.9 增加 **Debug USB 录制**：在“RTK 与 MSM”页开启，有非空卫星 MSM 观测时同步保存移动站/基站 RTCM、NMEA、解算结果与时间标签，无观测时暂停。支持关闭软件 RTK、仅保留 GGA 上报时独立录制；复用唯一 USB 读取和现有 NTRIP 连接。默认总容量 128 MiB，保留 USB 至少 32 MiB 空间；不删除旧记录、不写入系统盘。格式、取回和重放说明见 [RTK 调试录制](docs/RTK-RECORDING.md)。
+
 ## 安装与使用
 
-本次构建产物在 `dist/pfSense-pkg-Traccar-0.3.8.pkg`，仅在上述 pfSense 版本实测。将包复制到目标机器后执行：
+本次构建产物在 `dist/pfSense-pkg-Traccar-0.3.9.pkg`，仅在上述 pfSense 版本实测。将包复制到目标机器后执行：
 
 ```sh
-pkg add /tmp/pfSense-pkg-Traccar-0.3.8.pkg
+pkg add /tmp/pfSense-pkg-Traccar-0.3.9.pkg
 ```
 
 依赖为对应 pfSense 软件源中的 `python311` 和 `py311-sqlite3`。测试机原本已安装这两个依赖。新机器若缺少依赖，先从其 **pfSense 对应的软件源** 安装，勿混用普通 FreeBSD 软件源的二进制包。
