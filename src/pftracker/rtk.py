@@ -262,7 +262,7 @@ class RTK:
                 path = Path(td)/'solver.conf'
                 path.write_text(self.configuration([s.getsockname()[1] for s in servers]))
                 path.chmod(0o600)
-                process = subprocess.Popen([self.executable,'-n','-s','-o',str(path)], cwd=td,
+                process = subprocess.Popen([self.executable,'-nc','-o',str(path)], cwd=td,
                                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
                 self.process = process
                 os.set_blocking(process.stderr.fileno(), False)

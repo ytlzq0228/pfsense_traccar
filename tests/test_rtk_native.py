@@ -1,15 +1,27 @@
 """Optional native solver smoke test, with no GNSS or external network access."""
 import os
+import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
 from pftracker.config import DEFAULTS
 from pftracker.rtk import RTK
 
 
-@unittest.skipUnless(os.environ.get('PFTRACKER_RTKLIB'),'set PFTRACKER_RTKLIB on FreeBSD to test native helper')
+@unittest.skipUnless(os.environ.get('PFTRACKER_RTKLIB'),'set PFTRACKER_RTKLIB to a platform-native EX 2.5.1 helper')
 class NativeSolverTests(unittest.TestCase):
+    def setUp(self):
+        # Allow an unprivileged development machine to run the real helper.
+        original = tempfile.TemporaryDirectory
+        def directory(*args, **kwargs):
+            kwargs['dir'] = tempfile.gettempdir()
+            return original(*args, **kwargs)
+        self.tempdir_patch = patch('pftracker.rtk.tempfile.TemporaryDirectory', directory)
+        self.tempdir_patch.start()
+        self.addCleanup(self.tempdir_patch.stop)
+
     def test_headless_inputs_and_clean_shutdown(self):
         stop=threading.Event()
         rtk=RTK(DEFAULTS,stop,os.environ['PFTRACKER_RTKLIB'])

@@ -9,8 +9,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import hashlib
 from package_hygiene import source_ignore, assert_clean_tree
+from rtklib_provenance import verify_native
 
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(root/'src'))
@@ -33,15 +33,13 @@ with tempfile.TemporaryDirectory(prefix='traccar-build-') as temporary:
     native = Path(os.environ.get('PFTRACKER_RTKLIB', str(root/'build/native/rtkrcv'))).resolve()
     if not native.is_file():
         raise SystemExit('Build RTKLIB first: python3.11 tools/build-rtklib.py; or set PFTRACKER_RTKLIB')
+    provenance = verify_native(native)
     subprocess.run([str(native),'-h'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True)
     shutil.copy2(native, stage/'usr/local/libexec/pftracker-rtkrcv')
     (stage/'usr/local/libexec/pftracker-rtkrcv').chmod(0o755)
     shutil.copy2(root/'third_party/RTKLIB-LICENSE.txt',code/'RTKLIB-LICENSE.txt')
-    (code/'RTKLIB-PROVENANCE.json').write_text(json.dumps(dict(
-        repository='https://github.com/tomojitakasu/RTKLIB',
-        commit='180043ee24b6d2b168f98b64be15f69d50046b1a',
-        patch='-n console-free service mode; explicit portable make link recipe',
-        build_recipe='tools/build-rtklib.py',sha256=hashlib.sha256(native.read_bytes()).hexdigest()),indent=2))
+    provenance['build_recipe'] = 'tools/build-rtklib.py'
+    (code/'RTKLIB-PROVENANCE.json').write_text(json.dumps(provenance,indent=2))
     deps={}
     for package in ('python311','py311-sqlite3'):
         name,version,origin=subprocess.check_output(['pkg','query','%n %v %o',package],text=True).strip().split()

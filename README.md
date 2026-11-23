@@ -25,10 +25,12 @@
 
 ## 安装与使用
 
-本次构建产物在 `dist/pfSense-pkg-Traccar-0.3.9.pkg`，仅在上述 pfSense 版本实测。将包复制到目标机器后执行：
+本工作区版本 **0.3.10** 将原生解算器切换为 **RTKLIB-EX 2.5.1**（demo5 的后续正式版本），使用其原生 `-nc` 无控制台模式；解算配置、输出质量门槛和 USB 录制设置保持不变。2026-11-23 已在 10.0.9.1 完成 FreeBSD 原生测试、实速重放和 0.3.10 部署，下一次真实路测继续验证。对照结果见 [解算器版本验证](docs/RTK-DEMO5-20261123.md)。
+
+当前已验证的部署包为 `dist/pfSense-pkg-Traccar-0.3.10.pkg`，仅在上述 pfSense 版本实测。安装示例：
 
 ```sh
-pkg add /tmp/pfSense-pkg-Traccar-0.3.9.pkg
+pkg add /tmp/pfSense-pkg-Traccar-0.3.10.pkg
 ```
 
 依赖为对应 pfSense 软件源中的 `python311` 和 `py311-sqlite3`。测试机原本已安装这两个依赖。新机器若缺少依赖，先从其 **pfSense 对应的软件源** 安装，勿混用普通 FreeBSD 软件源的二进制包。
@@ -159,11 +161,13 @@ PYTHONPATH=src python3 -m unittest discover -s tests -v
 
 ```sh
 python3.11 tools/build-rtklib.py
+PFTRACKER_RTKLIB="$PWD/build/native/rtkrcv" PYTHONPATH=src python3.11 -m unittest discover -s tests -v
 python3.11 tools/build-package.py
-PFTRACKER_RTKLIB=/usr/local/libexec/pftracker-rtkrcv PYTHONPATH=src python3.11 -m unittest discover -s tests -v
 ```
 
-原生解算器固定使用 RTKLIB `rtklib_2.4.3` 提交 `180043ee24b6d2b168f98b64be15f69d50046b1a`，补丁及构建过程在 `tools/build-rtklib.py`，随包保存 BSD-2-Clause 许可与 SHA256 来源记录。可用 `--prepare-only --source /path/to/RTKLIB --output sources.tgz` 准备源码供独立 FreeBSD 构建机使用，再通过 `PFTRACKER_RTKLIB=/path/to/rtkrcv` 构建软件包。Windows 打包源码的脚本权限和 CRLF 会在构建阶段转换。
+原生解算器固定使用 `rtklibexplorer/RTKLIB` 的 **RTKLIB-EX 2.5.1**，提交 `62d4677ed8425a4e2748c6d390b500d1afb493fc`；不跟随 `main` 自动更新。身份常量在 `tools/rtklib_provenance.py`，构建过程在 `tools/build-rtklib.py`。补充可移植 make 链接规则，并在 `rtkcmn.c`、`stream.c` 中针对 FreeBSD 使用系统默认函数/常量声明（解决 `gettimeofday` 和 BSD 波特率常量的编译兼容问题）；不改变解算算法；按该分支构建 `NFREQ=4`、`NEXOBS=3` 和 NavIC 支持，实际使用频率仍由运行配置决定。
+
+随包保存该版本 BSD-2-Clause 许可与 SHA256 来源记录。可用 `--prepare-only --source /path/to/RTKLIB --output sources.tgz` 准备源码（包含许可及 readme）供独立 FreeBSD 构建机使用，解压后用 `--source /path/to/RTKLIB` 构建。`--source` 应指向上述固定提交的源码。通过 `PFTRACKER_RTKLIB=/path/to/rtkrcv` 指定外部构建产物时，必须同时提供构建脚本生成的 `/path/to/rtkrcv.json`；打包会核对仓库、版本、提交和二进制 SHA256，拒绝旧解算器或不匹配的来源记录。不要复用现场 0.3.9 的原生文件。Windows 打包源码的脚本权限和 CRLF 会在构建阶段转换。
 
 `tools/render-web-test.php` 是 **仅 CLI 可运行** 的原生页面渲染测试，使用独立临时会话，不修改 Web 服务器鉴权配置。`system`、`traccar`、`aprs`、`status`、`status-json`、`invalid-save` 模式用于验证；`settings` 兼容跳转至系统配置。`save-current system|traccar|aprs` 会重新保存对应页面现有配置并重启服务。
 
