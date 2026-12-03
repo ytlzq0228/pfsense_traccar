@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 
+from .gnss_time import latest_gnss_epoch
 from .ntrip import Ntrip
 from .rtcm import sentence
 from .config import DEFAULTS
@@ -308,6 +309,8 @@ class RTK:
                             if sol:
                                 if self.recorder:
                                     self.recorder.record(2, bytes(line)+b'\n')
+                                if sol['epoch'] > latest_gnss_epoch():
+                                    continue
                                 with self.lock:
                                     if self.solution is None or sol['epoch'] > self.solution['epoch']:
                                         self.solution, self.solution_at = sol, time.monotonic()

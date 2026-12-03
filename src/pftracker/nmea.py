@@ -2,6 +2,8 @@
 from datetime import datetime, timezone
 import math
 
+from .gnss_time import latest_gnss_epoch
+
 
 def number(value):
     n = float(value)
@@ -38,7 +40,8 @@ def system_name(talker, system=''):
 
 
 class NMEA:
-    def __init__(self):
+    def __init__(self, wall_clock=None):
+        self.wall_clock = wall_clock
         self.buffer = b''
         self.rmc = self.gga = self.fix = None
         self.last_line = None
@@ -93,13 +96,18 @@ class NMEA:
             if year < 2020:
                 raise ValueError('Untrusted GNSS date')
             day = datetime(year, int(f[9][2:4]), int(f[9][:2]), tzinfo=timezone.utc)
+            epoch = day.timestamp() + t
+            if self.wall_clock is not None and epoch > latest_gnss_epoch(self.wall_clock):
+                self.rmc = None
+                self.valid, self.reason = False, 'RMC: GNSS timestamp ahead of system clock'
+                return
             speed = number(f[7]) if f[7] else None
             bearing = number(f[8]) if f[8] else None
             if speed is not None and not 0 <= speed <= 1000:
                 raise ValueError('Invalid speed')
             if bearing is not None and not 0 <= bearing <= 360:
                 raise ValueError('Invalid bearing')
-            self.rmc = dict(t=t, at=now, epoch=day.timestamp()+t,
+            self.rmc = dict(t=t, at=now, epoch=epoch,
                             lat=coordinate(f[3], f[4], True), lon=coordinate(f[5], f[6], False),
                             speed=speed, bearing=bearing)
             self.assemble(now)
@@ -162,7 +170,7 @@ class NMEA:
         age = None if self.last_fix is None else max(0, now-self.last_fix)
         if self.last_line is None or now-self.last_line > stale:
             valid, reason = False, 'NMEA data stale / disconnected'
-        elif age is None or age > stale:
+        elif age is not None and age > stale:
             valid, reason = False, 'position stale'
         elif valid and self.fix:
             if self.fix['sat'] < min_sat or self.fix['hdop'] is None or not 0 < self.fix['hdop'] <= max_hdop:

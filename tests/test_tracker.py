@@ -34,6 +34,15 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(p.fix['lat'], 40)
         self.assertEqual(p.fix['lon'], 116)
 
+    def test_future_rmc_cannot_block_current_fix(self):
+        p = NMEA(wall_clock=lambda: 1796299200)
+        epoch(p, 1, '001241', date='100343')
+        self.assertFalse(p.snapshot(1)['valid'])
+        self.assertIn('ahead of system clock', p.snapshot(1)['reason'])
+        self.assertIsNone(p.fix)
+        epoch(p, 2, '120002', date='031226')
+        self.assertTrue(p.snapshot(2)['valid'])
+
     def test_bad_checksum_fragment_and_buffer_limit(self):
         p = NMEA()
         line = sentence('GPGSV,1,1,01,01,50,120,30,1')
@@ -145,6 +154,25 @@ class QueueTests(unittest.TestCase):
         self.assertFalse(self.add(1))
         self.assertTrue(self.add(1,'http://second'))
         self.assertEqual(self.q.next(1)[1]['url'],'http://second')
+    def test_future_timestamp_rejected_and_legacy_watermark_replaced(self):
+        future = 2309559161
+        current = 1796299200
+        url = 'http://localhost'
+        key = 'last_epoch:' + url + '\n' + 'test'
+        with patch('pftracker.queue.latest_gnss_epoch', return_value=current + 300):
+            self.assertFalse(self.add(future))
+            self.assertIsNone(self.q._get(key, None))
+            self.assertTrue(self.add(current - 1))
+            with self.q.db:
+                self.q._set(key, future)
+            self.q.close()
+            self.q = Outbox(self.path)
+            self.assertTrue(self.add(current))
+            self.assertFalse(self.add(current))
+            self.assertFalse(self.add(current - 1))
+            self.assertEqual(self.q._get(key), current)
+            self.assertEqual(self.q.stats()['count'], 2)
+
     def test_size_eviction(self):
         self.q.max_bytes=400
         for t in range(1,10): self.add(t)

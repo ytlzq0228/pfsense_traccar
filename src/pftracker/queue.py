@@ -3,6 +3,8 @@ import json
 import sqlite3
 import threading
 import time
+
+from .gnss_time import latest_gnss_epoch
 from pathlib import Path
 
 
@@ -42,9 +44,15 @@ class Outbox:
             # monotonic; wall-clock corrections must not suppress reports or
             # advance the watermark used by real positions after recovery.
             telemetry = payload.get('telemetryOnly') == 'true'
-            last = self._get('last_epoch:' + identity, 0)
-            if not telemetry and payload['timestamp'] <= last:
-                return False
+            if not telemetry:
+                latest = latest_gnss_epoch()
+                last = self._get('last_epoch:' + identity, 0)
+                if payload['timestamp'] > latest:
+                    return False
+                # Replace an impossible watermark left by an older version
+                # in the same transaction that queues the first valid point.
+                if last <= latest and payload['timestamp'] <= last:
+                    return False
             self.db.execute('INSERT INTO points(epoch,body,bytes) VALUES (?,?,?)', (payload['timestamp'], body, size))
             if not telemetry:
                 self._set('last_epoch:' + identity, payload['timestamp'])

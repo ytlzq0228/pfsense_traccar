@@ -359,7 +359,7 @@ class Service:
         self.capture(fix, sampler, diagnostics=diagnostics)
 
     def run(self):
-        parser, sampler, source = NMEA(), Sampler(self.c), None
+        parser, sampler, source = NMEA(wall_clock=time.time), Sampler(self.c), None
         framing, latest_gga = MixedStream(), None
         aprs_sampler = Sampler({**self.c, 'moving_interval': self.c['aprs_moving_interval'],
                                 'stopped_interval': self.c['aprs_stopped_interval']})
@@ -381,7 +381,7 @@ class Service:
                     if source is None and now >= reconnect_at:
                         source = CH340(self.c['baud'], self.c['usb_selector']) if self.c['source'] == 'ch340' else Serial(self.c['serial_path'], self.c['baud'])
                         # Invalidate ALL epochs from the old connection.
-                        parser = NMEA()
+                        parser = NMEA(wall_clock=time.time)
                         framing, latest_gga = MixedStream(), None
                         sampler.was_valid = aprs_sampler.was_valid = False
                         last_valid_data = now
